@@ -85,3 +85,27 @@ test("Should validate nested parquet schema") {
   }
 }
 ```
+
+## Detailed inspections and snapshots
+
+```groovy
+def table = path(outfile).parquet
+assert table.rowMaps[0].id == 1
+assert table.schemaDetails.fields[0].name == 'id'
+assert table.rowGroupCount == table.rowGroups.size()
+assert table.compressionCodecs == ['SNAPPY']
+
+assert snapshot(table.snapshot()).match()
+assert snapshot(table.snapshot(compact: true)).match()
+```
+
+- `rowMaps` returns all rows as maps keyed by column name.
+- `read(RecordClass)` reads rows into a Java record projection. Use boxed types for fields that may contain nulls.
+- `schemaDetails` describes the ordered field tree, including physical and logical types, repetition and nullability.
+- `rowGroups` reports each group's row count, total byte size and column chunk metadata. `compressionCodecs` lists the distinct codecs in sorted order.
+
+`snapshot()` records the filename, codecs, detailed schema and SHA-256 digest of the decoded rows in file order. Compact mode stores a single digest of the schema and rows. Both formats ignore writer metadata and include the codec names explicitly. The digest covers every row without holding the full table in memory.
+
+## Build and test
+
+Use Java 17 and run `./gradlew check uberJar`. The bundled plugin JAR is written to `build/libs/`. For the nf-test integration suite, run `nf-test test --ci` from the `nf-test/` directory with Nextflow and nf-test on your PATH.

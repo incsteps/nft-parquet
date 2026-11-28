@@ -8,6 +8,7 @@ plugins {
     // Apply the groovy Plugin to add support for Groovy.
     id 'groovy'
     id 'java-library'
+    id 'com.gradleup.shadow' version '8.3.6'
 }
 
 repositories {
@@ -19,6 +20,9 @@ dependencies{
 
     compileOnlyApi platform('org.apache.groovy:groovy-bom:4.0.26')
     compileOnlyApi 'org.apache.groovy:groovy'
+    compileOnlyApi 'org.apache.groovy:groovy-json'
+    testImplementation 'org.apache.groovy:groovy-json:4.0.26'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.9.0'
     testImplementation platform("org.spockframework:spock-bom:2.3-groovy-4.0")
     testImplementation "org.spockframework:spock-core"
 }
@@ -34,16 +38,25 @@ tasks.named('test') {
     useJUnitPlatform()
 }
 
-tasks.register('uberJar', Jar) {
-    group 'build'
-    archiveClassifier = ""
-
-    from sourceSets.main.output
-
-    dependsOn configurations.runtimeClasspath
-    from {
-        configurations.runtimeClasspath.findAll { it.name.endsWith('jar') }.collect { zipTree(it) }
+def pluginVersion = project.version.toString()
+tasks.named('processResources') {
+    inputs.property 'version', pluginVersion
+    filesMatching('META-INF/nf-test-plugin') {
+        expand(version: pluginVersion)
     }
+}
 
-    duplicatesStrategy = DuplicatesStrategy.INCLUDE
+tasks.named('jar') {
+    archiveClassifier = 'thin'
+}
+
+tasks.named('shadowJar') {
+    archiveClassifier = ''
+    mergeServiceFiles()
+    exclude 'META-INF/*.SF', 'META-INF/*.RSA', 'META-INF/*.DSA', 'META-INF/INDEX.LIST'
+}
+
+tasks.register('uberJar') {
+    group 'build'
+    dependsOn tasks.named('shadowJar')
 }
