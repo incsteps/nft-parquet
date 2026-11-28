@@ -65,13 +65,13 @@ class ParquetWrapperSpec extends Specification {
 
         expect:
         Files.mismatch(firstPath, secondPath) >= 0L
-        first.snapshot() == second.snapshot()
-        first.snapshot(compact: true) == second.snapshot(compact: true)
-        first.snapshot() == [
+        first.fingerprint == second.fingerprint
+        first.compactFingerprint == second.compactFingerprint
+        first.fingerprint == [
             file: 'results.parquet', schema: first.schemaDetails, codecs: ['SNAPPY'],
             rows_sha256: checksum(orderedRows),
         ]
-        first.snapshot(compact: true) == [
+        first.compactFingerprint == [
             file: 'results.parquet', codecs: ['SNAPPY'],
             schema_and_rows_sha256: checksum([first.schemaDetails, orderedRows]),
         ]
@@ -89,10 +89,10 @@ class ParquetWrapperSpec extends Specification {
         ]))
 
         expect:
-        baseline.snapshot().rows_sha256 != swapped.snapshot().rows_sha256
-        baseline.snapshot().rows_sha256 != changed.snapshot().rows_sha256
+        baseline.fingerprint.rows_sha256 != swapped.fingerprint.rows_sha256
+        baseline.fingerprint.rows_sha256 != changed.fingerprint.rows_sha256
         Double.isNaN(changed.rowMaps[1].score)
-        changed.snapshot().rows_sha256 != infinite.snapshot().rows_sha256
+        changed.fingerprint.rows_sha256 != infinite.fingerprint.rows_sha256
     }
 
     def 'empty files still expose their columns and schema in snapshots'() {
@@ -107,8 +107,8 @@ class ParquetWrapperSpec extends Specification {
         table.rowGroups.empty
         table.compressionCodecs.empty
         table.columnNames.toList() == baseline.columnNames.toList()
-        table.snapshot().schema == baseline.snapshot().schema
-        table.snapshot().rows_sha256 == checksum([])
+        table.fingerprint.schema == baseline.fingerprint.schema
+        table.fingerprint.rows_sha256 == checksum([])
     }
 
     private Path write(String name, List<Fixtures.Row> rows, String writer = 'fixture') {

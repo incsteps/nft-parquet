@@ -178,24 +178,17 @@ class ParquetWrapper {
         }
     }
 
-    Map<String, Object> snapshot(Map options = [:]) {
-        if (options.keySet().any { it != 'compact' } ||
-                (options.containsKey('compact') && !(options.get('compact') instanceof Boolean))) {
-            throw new IllegalArgumentException('snapshot accepts only a Boolean compact option')
-        }
-
-        boolean compact = options.get('compact') == true
-        Map<String, Object> details = schemaDetails
-        String digest = snapshotDigest(columnNames, compact ? details : null)
-        if (compact) {
-            return [file: parquetFile.name, codecs: compressionCodecs,
-                    schema_and_rows_sha256: digest] as Map<String, Object>
-        }
-        [file: parquetFile.name, schema: details, codecs: compressionCodecs,
-         rows_sha256: digest] as Map<String, Object>
+    Map<String, Object> getFingerprint() {
+        [file: parquetFile.name, schema: schemaDetails, codecs: compressionCodecs,
+         rows_sha256: fingerprintDigest(columnNames)] as Map<String, Object>
     }
 
-    private String snapshotDigest(String[] columns, Map<String, Object> details) {
+    Map<String, Object> getCompactFingerprint() {
+        [file: parquetFile.name, codecs: compressionCodecs,
+         schema_and_rows_sha256: fingerprintDigest(columnNames, schemaDetails)] as Map<String, Object>
+    }
+
+    private String fingerprintDigest(String[] columns, Map<String, Object> details = null) {
         MessageDigest digest = MessageDigest.getInstance('SHA-256')
         if (details != null) {
             updateDigest(digest, '[' + JsonOutput.toJson(details) + ',')
@@ -208,7 +201,7 @@ class ParquetWrapper {
                 if (!first) {
                     updateDigest(digest, ',')
                 }
-                List<Object> values = columns.collect { String column -> snapshotValue(row.get(column)) }
+                List<Object> values = columns.collect { String column -> fingerprintValue(row.get(column)) }
                 updateDigest(digest, JsonOutput.toJson(values))
                 first = false
             }
@@ -221,7 +214,7 @@ class ParquetWrapper {
         digest.update(text.getBytes(StandardCharsets.UTF_8))
     }
 
-    private static Object snapshotValue(Object value) {
+    private static Object fingerprintValue(Object value) {
         if ((value instanceof Double || value instanceof Float) &&
                 !Double.isFinite(((Number) value).doubleValue())) {
             return value.toString()
@@ -233,11 +226,11 @@ class ParquetWrapper {
             return value.toString()
         }
         if (value instanceof List) {
-            return ((List) value).collect { item -> snapshotValue(item) }
+            return ((List) value).collect { item -> fingerprintValue(item) }
         }
         if (value instanceof Map) {
             List<List<Object>> entries = ((Map) value).entrySet().collect { Map.Entry entry ->
-                [snapshotValue(entry.key), snapshotValue(entry.value)]
+                [fingerprintValue(entry.key), fingerprintValue(entry.value)]
             }
             return entries.sort { List<Object> entry -> JsonOutput.toJson(entry[0]) }
         }

@@ -95,8 +95,7 @@ assert table.schemaDetails.fields[0].name == 'id'
 assert table.rowGroupCount == table.rowGroups.size()
 assert table.compressionCodecs == ['SNAPPY']
 
-assert snapshot(table.snapshot()).match()
-assert snapshot(table.snapshot(compact: true)).match()
+assert snapshot(table.compactFingerprint).match()
 ```
 
 - `rowMaps` returns all rows as maps keyed by column name.
@@ -104,7 +103,7 @@ assert snapshot(table.snapshot(compact: true)).match()
 - `schemaDetails` describes the ordered field tree, including physical and logical types, repetition and nullability.
 - `rowGroups` reports each group's row count, total byte size and column chunk metadata. `compressionCodecs` lists the distinct codecs in sorted order.
 
-`snapshot()` records the filename, codecs, detailed schema and SHA-256 digest of the decoded rows in file order. Compact mode stores a single digest of the schema and rows. Both formats ignore writer metadata and include the codec names explicitly. The digest covers every row without holding the full table in memory.
+`fingerprint` records the filename, codecs, detailed schema and SHA-256 digest of the decoded rows in file order. `compactFingerprint` stores a single digest of the schema and rows. Both formats ignore writer metadata and include the codec names explicitly. The digest covers every row without holding the full table in memory.
 
 ## Build and test
 

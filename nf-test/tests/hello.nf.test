@@ -39,7 +39,6 @@ nextflow_workflow {
                 assert rowGroupCount == rowGroups.size()
                 assert rowGroups*.rowCount.sum() == rowCount
                 assert compressionCodecs
-                assert table.snapshot(compact: true).schema_and_rows_sha256 ==~ /[0-9a-f]{64}/
             }
 
             assert path(outfile).parquet.schema == [
@@ -49,6 +48,7 @@ nextflow_workflow {
                 "sizell":Integer,
                 "value":Double,
             ]
+            assert snapshot(path(outfile).parquet.compactFingerprint).match()
         }
 
     }
