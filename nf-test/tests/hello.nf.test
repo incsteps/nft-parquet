@@ -21,7 +21,8 @@ nextflow_workflow {
             assert outfile.endsWith("demo.parquet")
             assert path(outfile).parquet
 
-            with(path(outfile).parquet) {
+            def table = path(outfile).parquet
+            with(table) {
                 assert rowCount == 10_000
                 assert columnCount == 5
                 assert columnNames == ["id","name","sizell","value","percentile"]
@@ -32,6 +33,12 @@ nextflow_workflow {
 
                 // if file is too big, specify the record index to avoid loading all records in memory
                 assert rowIndex(500) == [500, 'the 500 record', 500, 500.0, 500.0]
+
+                assert rowMaps[0].name == 'the 1 record'
+                assert schemaDetails.fields*.name == columnNames.toList()
+                assert rowGroupCount == rowGroups.size()
+                assert rowGroups*.rowCount.sum() == rowCount
+                assert compressionCodecs
             }
 
             assert path(outfile).parquet.schema == [
@@ -41,6 +48,7 @@ nextflow_workflow {
                 "sizell":Integer,
                 "value":Double,
             ]
+            assert snapshot(path(outfile).parquet.compactFingerprint).match()
         }
 
     }

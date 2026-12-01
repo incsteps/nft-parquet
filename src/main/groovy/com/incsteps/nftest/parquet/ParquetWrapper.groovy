@@ -18,13 +18,22 @@
 package com.incsteps.nftest.parquet
 
 import groovy.transform.CompileStatic
-import com.jerolba.carpet.CarpetReader
+import com.jerolba.carpet.CarpetParquetReader
+import groovy.json.JsonOutput
+import org.apache.parquet.hadoop.ParquetReader
+import org.apache.parquet.hadoop.metadata.ParquetMetadata
 import org.apache.parquet.hadoop.ParquetFileReader
 import org.apache.parquet.io.LocalInputFile
 import org.apache.parquet.schema.GroupType
 import org.apache.parquet.schema.OriginalType
 import org.apache.parquet.schema.PrimitiveType
 import org.apache.parquet.schema.Type
+import org.apache.parquet.schema.LogicalTypeAnnotation
+import org.apache.parquet.schema.LogicalTypeAnnotation.*
+
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+import java.time.temporal.TemporalAccessor
 
 
 /**
@@ -94,10 +103,7 @@ class ParquetWrapper {
     }
 
     List<Object[]> rows() {
-        final reader = new CarpetReader<Map<String, Object>>(parquetFile,Map)
-        reader.bufferedIterator().collect { Map<String, Object> row->
-            row.values() as Object[]
-        }
+        rowMaps.collect { Map<String, Object> row -> row.values().toArray() }
     }
 
     Object[] getRowIndex(long index) {
@@ -105,13 +111,192 @@ class ParquetWrapper {
     }
 
     Object[] rowIndex(long index) {
-        final reader = new CarpetReader<Map<String, Object>>(parquetFile,Map)
-        reader.stream()
-                .skip(index ? index-1 : index)
-                .map {row -> row.values()}
-                .limit(1)
-                .findFirst()
-                .get() as Object[]
+        if (index < 0) {
+            throw new IllegalArgumentException('Row index must be non-negative')
+        }
+
+        try (ParquetReader<Map> reader = openReader(Map)) {
+            long remaining = Math.max(0L, index - 1L)
+            Map row
+            while ((row = reader.read()) != null) {
+                if (remaining-- == 0L) {
+                    return row.values().toArray()
+                }
+            }
+        }
+        throw new NoSuchElementException("No Parquet row at index ${index}")
+    }
+
+    List<Map<String, Object>> getRowMaps() {
+        (List<Map<String, Object>>) (List) readRows(Map)
+    }
+
+    <T> List<T> read(Class<T> recordClass) {
+        if (recordClass == null || !recordClass.isRecord()) {
+            throw new IllegalArgumentException('read requires a Java record class')
+        }
+        readRows(recordClass)
+    }
+
+    Map<String, Object> getSchemaDetails() {
+        withFooter { ParquetMetadata footer ->
+            GroupType schema = footer.fileMetaData.schema
+            [name: schema.name, fields: schema.fields.collect { Type field -> describeField(field) }] as Map<String, Object>
+        }
+    }
+
+    int getRowGroupCount() {
+        withFooter { ParquetMetadata footer -> footer.blocks.size() }
+    }
+
+    List<String> getCompressionCodecs() {
+        withFooter { ParquetMetadata footer ->
+            Set<String> codecs = new TreeSet<>()
+            for (def group : footer.blocks) {
+                for (def column : group.columns) {
+                    codecs.add(column.codec.name())
+                }
+            }
+            new ArrayList<String>(codecs)
+        }
+    }
+
+    List<Map<String, Object>> getRowGroups() {
+        withFooter { ParquetMetadata footer ->
+            List<Map<String, Object>> groups = []
+            footer.blocks.eachWithIndex { group, int index ->
+                groups.add([
+                    index: index, rowCount: group.rowCount, totalByteSize: group.totalByteSize,
+                    columns: group.columns.collect { column ->
+                        [path: column.path.toArray().toList(), codec: column.codec.name(),
+                         valueCount: column.valueCount, compressedSize: column.totalSize,
+                         uncompressedSize: column.totalUncompressedSize]
+                    }
+                ] as Map<String, Object>)
+            }
+            groups
+        }
+    }
+
+    Map<String, Object> getFingerprint() {
+        [file: parquetFile.name, schema: schemaDetails, codecs: compressionCodecs,
+         rows_sha256: fingerprintDigest(columnNames)] as Map<String, Object>
+    }
+
+    Map<String, Object> getCompactFingerprint() {
+        [file: parquetFile.name, codecs: compressionCodecs,
+         schema_and_rows_sha256: fingerprintDigest(columnNames, schemaDetails)] as Map<String, Object>
+    }
+
+    private String fingerprintDigest(String[] columns, Map<String, Object> details = null) {
+        MessageDigest digest = MessageDigest.getInstance('SHA-256')
+        if (details != null) {
+            updateDigest(digest, '[' + JsonOutput.toJson(details) + ',')
+        }
+        updateDigest(digest, '[')
+        try (ParquetReader<Map> reader = openReader(Map)) {
+            boolean first = true
+            Map row
+            while ((row = reader.read()) != null) {
+                if (!first) {
+                    updateDigest(digest, ',')
+                }
+                List<Object> values = columns.collect { String column -> fingerprintValue(row.get(column)) }
+                updateDigest(digest, JsonOutput.toJson(values))
+                first = false
+            }
+        }
+        updateDigest(digest, details == null ? ']' : ']]')
+        digest.digest().encodeHex().toString()
+    }
+
+    private static void updateDigest(MessageDigest digest, String text) {
+        digest.update(text.getBytes(StandardCharsets.UTF_8))
+    }
+
+    private static Object fingerprintValue(Object value) {
+        if ((value instanceof Double || value instanceof Float) &&
+                !Double.isFinite(((Number) value).doubleValue())) {
+            return value.toString()
+        }
+        if (value instanceof byte[]) {
+            return Base64.encoder.encodeToString((byte[]) value)
+        }
+        if (value instanceof TemporalAccessor || value instanceof UUID) {
+            return value.toString()
+        }
+        if (value instanceof List) {
+            return ((List) value).collect { item -> fingerprintValue(item) }
+        }
+        if (value instanceof Map) {
+            List<List<Object>> entries = ((Map) value).entrySet().collect { Map.Entry entry ->
+                [fingerprintValue(entry.key), fingerprintValue(entry.value)]
+            }
+            return entries.sort { List<Object> entry -> JsonOutput.toJson(entry[0]) }
+        }
+        value
+    }
+
+    private <T> ParquetReader<T> openReader(Class<T> rowClass) {
+        CarpetParquetReader.builder(new LocalInputFile(parquetFile.toPath()), rowClass)
+                .failOnNullForPrimitives(true)
+                .failNarrowingPrimitiveConversion(true)
+                .build()
+    }
+
+    private <T> List<T> readRows(Class<T> rowClass) {
+        try (ParquetReader<T> reader = openReader(rowClass)) {
+            List<T> rows = []
+            T row
+            while ((row = reader.read()) != null) {
+                rows.add(row)
+            }
+            return rows
+        }
+    }
+
+    private <T> T withFooter(Closure<T> inspect) {
+        try (ParquetFileReader reader = ParquetFileReader.open(new LocalInputFile(parquetFile.toPath()))) {
+            return inspect.call(reader.footer)
+        }
+    }
+
+    private static Map<String, Object> describeField(Type field) {
+        Map<String, Object> result = [
+            name: field.name,
+            repetition: field.repetition.name(),
+            nullable: field.repetition == Type.Repetition.OPTIONAL,
+            physicalType: field.primitive ? field.asPrimitiveType().primitiveTypeName.name() : null,
+            logicalType: describeLogicalType(field.logicalTypeAnnotation),
+            fields: field.primitive ? [] : field.asGroupType().fields.collect { Type child -> describeField(child) }
+        ] as Map<String, Object>
+        if (field.primitive && field.asPrimitiveType().primitiveTypeName.name() == 'FIXED_LEN_BYTE_ARRAY') {
+            result.put('typeLength', field.asPrimitiveType().typeLength)
+        }
+        result
+    }
+
+    private static Map<String, Object> describeLogicalType(LogicalTypeAnnotation logical) {
+        if (logical == null) return null
+        // The annotation's stable token is the portion before its optional parameters.
+        Map<String, Object> result = [type: logical.toString().split('\\(')[0]] as Map<String, Object>
+        if (logical instanceof DecimalLogicalTypeAnnotation) {
+            result.put('precision', logical.precision)
+            result.put('scale', logical.scale)
+        }
+        else if (logical instanceof TimestampLogicalTypeAnnotation) {
+            result.put('unit', logical.unit.name())
+            result.put('adjustedToUTC', logical.isAdjustedToUTC())
+        }
+        else if (logical instanceof TimeLogicalTypeAnnotation) {
+            result.put('unit', logical.unit.name())
+            result.put('adjustedToUTC', logical.isAdjustedToUTC())
+        }
+        else if (logical instanceof IntLogicalTypeAnnotation) {
+            result.put('bitWidth', logical.bitWidth)
+            result.put('signed', logical.isSigned())
+        }
+        result
     }
 
     private void extractFields(Type type, String currentPath, Map<String, Class<?>> result) {

@@ -2,15 +2,17 @@
     "Should run without failures": {
         "content": [
             {
-                "0": [
-                    "demo.parquet:md5,9b327349abbd7ddbd76090ddd51eb79a"
-                ]
+                "file": "demo.parquet",
+                "codecs": [
+                    "SNAPPY"
+                ],
+                "schema_and_rows_sha256": "c9ddd88c623d71b2838fb53a551370a691e4f4957ab6987a12c9e599d9f8bc41"
             }
         ],
+        "timestamp": "2026-11-28T09:11:24.144321491",
         "meta": {
-            "nf-test": "0.9.3",
-            "nextflow": "25.10.0"
-        },
-        "timestamp": "2025-11-06T11:49:17.640407451"
+            "nf-test": "0.9.4",
+            "nextflow": "26.04.6"
+        }
     }
 }
