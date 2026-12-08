@@ -1,0 +1,65 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag name (e.g. v1.2.0)'
+        required: true
+        type: string
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Make Gradle wrapper executable
+        run: chmod +x gradlew
+
+      - name: Build shadowJar
+        run: ./gradlew shadowJar
+
+      - name: Extract version
+        id: version
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          VERSION="${TAG#v}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch existing plugin JSON
+        run: |
+          curl -sfL "https://raw.githubusercontent.com/askimed/nf-test-plugins/refs/heads/main/plugins.json" -o plugin.json
+
+      - name: Update JSON with new version
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          JAR_URL="https://github.com/incsteps/nft-parquet/releases/download/${VERSION}/nft-parquet-${VERSION}.jar"
+          jq --arg v "$VERSION" --arg url "$JAR_URL" '
+            map(select(.id == "nft-parquet"))
+            | .[0]
+            | .latest = $v
+            | .releases += [{"version": $v, "url": $url}]
+          ' plugin.json > plugin_updated.json
+          mv plugin_updated.json plugin.json
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.version }}
+          files: |
+            build/libs/*-all.jar
+            plugin.json
+          generate_release_notes: true
